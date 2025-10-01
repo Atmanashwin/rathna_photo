@@ -15,7 +15,7 @@ type Product = {
 const PRODUCTS: Product[] = [
   { id: "a1", name: "Canon EOS R5", brand: "Canon", price: 339900, rating: 4.8, tags: ["Mirrorless", "8K Video"], image: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?q=80&w=1200&auto=format&fit=crop" },
   { id: "a2", name: "Sony A7 IV", brand: "Sony", price: 249900, rating: 4.6, tags: ["Hybrid", "4K60"], image: "https://images.unsplash.com/photo-1519183071298-697f823f3c56?q=80&w=1200&auto=format&fit=crop" },
-  { id: "a3", name: "Nikon Z8", brand: "Nikon", price: 399900, rating: 4.7, tags: ["Pro Body"], image: "https://images.unsplash.com/photo-1519183071298-a2962be96f83?q=80&w=1200&auto=format&fit=crop" },
+  { id: "a3", name: "Nikon1 Z8", brand: "Nikon", price: 399900, rating: 4.7, tags: ["Pro Body"], image: "https://images.unsplash.com/photo-1519183071298-a2962be96f83?q=80&w=1200&auto=format&fit=crop" },
 ];
 
 function formatINR(n: number) {
