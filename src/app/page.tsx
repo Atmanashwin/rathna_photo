@@ -1,7 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { auth, db } from "../lib/firebase";
+import {
+  onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
+  signOut,
+  GoogleAuthProvider,
+  signInWithPopup,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+} from "firebase/auth";
+import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 
+// ---------- Demo products ----------
 type Product = {
   id: string;
   name: string;
@@ -23,11 +38,137 @@ function formatINR(n: number) {
 }
 
 export default function Home() {
+  // Storefront UI
   const [q, setQ] = useState("");
   const [brand, setBrand] = useState("All");
   const [cart, setCart] = useState<{ id: string; qty: number }[]>([]);
-  const [authOpen, setAuthOpen] = useState(false);
 
+  // Auth UI
+  const [authOpen, setAuthOpen] = useState(false);
+  const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+
+  // Email/pass fields
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  // Contact capture (we also save name/phone if provided)
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState(""); // E.164, e.g., +91XXXXXXXXXX
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [consent, setConsent] = useState(true);
+  const canSubmit = consent && (email || phone);
+
+  // ---------- Auth setup ----------
+  useEffect(() => {
+    setPersistence(auth, browserLocalPersistence);
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (u) {
+        // Save/update contact on login
+        await setDoc(
+          doc(db, "contacts", u.uid),
+          {
+            name: name || u.displayName || "",
+            email: u.email || "",
+            phone: u.phoneNumber || phone || "",
+            provider: u.providerData?.[0]?.providerId || "password",
+            lastLogin: serverTimestamp(),
+            consent: Boolean(consent),
+          },
+          { merge: true }
+        );
+      }
+    });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Invisible reCAPTCHA for phone OTP
+  function ensureRecaptcha() {
+    if (!(window as any).recaptchaVerifier) {
+      (window as any).recaptchaVerifier = new RecaptchaVerifier(auth, "recaptcha-container", { size: "invisible" });
+    }
+    return (window as any).recaptchaVerifier as RecaptchaVerifier;
+  }
+
+  // Sign up / Sign in (Email)
+  async function doEmailSignUp() {
+    try {
+      setLoading(true);
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      // Save basic contact immediately
+      await setDoc(
+        doc(db, "contacts", cred.user.uid),
+        { name, email, phone, createdAt: serverTimestamp(), consent: Boolean(consent) },
+        { merge: true }
+      );
+      setAuthOpen(false);
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function doEmailSignIn() {
+    try {
+      setLoading(true);
+      await signInWithEmailAndPassword(auth, email, password);
+      setAuthOpen(false);
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Google OAuth
+  async function doGoogle() {
+    try {
+      setLoading(true);
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      setAuthOpen(false);
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Phone OTP
+  async function sendOtp() {
+    try {
+      setLoading(true);
+      const verifier = ensureRecaptcha();
+      const confirmation = await signInWithPhoneNumber(auth, phone, verifier);
+      (window as any).confirmationResult = confirmation;
+      setOtpSent(true);
+    } catch (e: any) {
+      alert(e.message + "\nUse format +91XXXXXXXXXX");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function verifyOtp() {
+    try {
+      setLoading(true);
+      const cr = (window as any).confirmationResult;
+      await cr.confirm(otp);
+      setAuthOpen(false);
+      setOtp("");
+      setOtpSent(false);
+    } catch (e: any) {
+      alert(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // ---------- Storefront helpers ----------
   const filtered = useMemo(
     () => PRODUCTS.filter((p) => (brand === "All" || p.brand === brand) && p.name.toLowerCase().includes(q.toLowerCase())),
     [q, brand]
@@ -63,9 +204,15 @@ export default function Home() {
                 <option key={b}>{b}</option>
               ))}
             </select>
-            <button onClick={() => setAuthOpen(true)} className="h-9 rounded border px-3 text-sm">
-              Sign In / Up
-            </button>
+            {user ? (
+              <button onClick={() => signOut(auth)} className="h-9 rounded border px-3 text-sm">
+                Sign out
+              </button>
+            ) : (
+              <button onClick={() => setAuthOpen(true)} className="h-9 rounded border px-3 text-sm">
+                Sign In / Up
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -115,7 +262,7 @@ export default function Home() {
                     <div className="text-base font-semibold">{p.name}</div>
                     <div className="text-xs text-neutral-500">{p.tags.join(" • ")}</div>
                   </div>
-                  <div className="text-right font-semibold">{formatINR(p.price)}</div>
+                    <div className="text-right font-semibold">{formatINR(p.price)}</div>
                 </div>
                 <div className="mt-3">
                   <button onClick={() => add(p.id)} className="w-full rounded bg-black px-4 py-2 text-sm text-white">
@@ -144,16 +291,89 @@ export default function Home() {
         </div>
       </footer>
 
-      {/* Very basic auth modal (UI only) */}
+      {/* Sign In / Sign Up dialog */}
       {authOpen && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/50">
           <div className="w-full max-w-sm rounded-xl bg-white p-5">
-            <div className="mb-3 text-lg font-semibold">Sign In / Sign Up</div>
-            <input placeholder="Email or Mobile" className="mb-2 h-10 w-full rounded border px-3 text-sm" />
-            <button className="mb-2 w-full rounded bg-black px-4 py-2 text-sm text-white">Continue</button>
-            <button className="mb-2 w-full rounded border px-4 py-2 text-sm">Continue with Google</button>
-            <button className="mb-2 w-full rounded border px-4 py-2 text-sm">Continue with Facebook</button>
-            <button className="w-full rounded border px-4 py-2 text-sm">Continue with Instagram</button>
+            <div className="mb-3 text-lg font-semibold">{user ? "Welcome" : "Sign In / Sign Up"}</div>
+
+            {!user && (
+              <>
+                {/* Email + Password */}
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Full Name (optional)"
+                  className="mb-2 h-10 w-full rounded border px-3 text-sm"
+                />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Email"
+                  className="mb-2 h-10 w-full rounded border px-3 text-sm"
+                />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  className="mb-3 h-10 w-full rounded border px-3 text-sm"
+                />
+                <div className="mb-3 flex items-start gap-2 text-xs text-neutral-600">
+                  <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                  <span>I agree to receive offers and updates from Rathna Photo Impex.</span>
+                </div>
+                <div className="mb-3 grid grid-cols-2 gap-2">
+                  <button disabled={loading} onClick={doEmailSignIn} className="rounded border px-4 py-2 text-sm">
+                    Sign In
+                  </button>
+                  <button disabled={loading || !consent} onClick={doEmailSignUp} className="rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-60">
+                    Create Account
+                  </button>
+                </div>
+
+                {/* Google */}
+                <button disabled={loading} onClick={doGoogle} className="mb-3 w-full rounded border px-4 py-2 text-sm">
+                  Continue with Google
+                </button>
+
+                {/* Phone OTP */}
+                <input  
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Phone (e.g. +91XXXXXXXXXX)"
+                  className="mb-2 h-10 w-full rounded border px-3 text-sm"
+                />
+                {!otpSent ? (
+                  <button disabled={loading || !phone} onClick={sendOtp} className="mb-2 w-full rounded border px-4 py-2 text-sm">
+                    Send OTP
+                  </button>
+                ) : (
+                  <>
+                    <input
+                      value={otp}
+                      onChange={(e) => setOtp(e.target.value)}
+                      placeholder="Enter OTP"
+                      className="mb-2 h-10 w-full rounded border px-3 text-sm"
+                    />
+                    <button disabled={loading || !otp} onClick={verifyOtp} className="mb-2 w-full rounded bg-black px-4 py-2 text-sm text-white">
+                      Verify OTP
+                    </button>
+                  </>
+                )}
+                <div id="recaptcha-container" />
+              </>
+            )}
+
+            {user && (
+              <div className="rounded border px-3 py-2 text-sm">
+                Signed in as <strong>{user.email || user.phoneNumber || user.displayName || "Customer"}</strong>
+              </div>
+            )}
+
             <button onClick={() => setAuthOpen(false)} className="mt-3 w-full text-sm text-neutral-500">
               Close
             </button>
